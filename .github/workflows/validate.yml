@@ -35,10 +35,12 @@ jobs:
           helm repo add grafana https://grafana.github.io/helm-charts
           helm repo add sealed-secrets https://bitnami.github.io/sealed-secrets
           helm repo add stakater https://stakater.github.io/stakater-charts
+          helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
           helm repo update
           helm pull grafana/alloy --version 1.17.0 --untar --untardir /tmp/alloy-chart
           helm pull sealed-secrets/sealed-secrets --version 2.22.0 --untar --untardir /tmp/sealed-secrets-chart
           helm pull stakater/reloader --version 2.2.21 --untar --untardir /tmp/reloader-chart
+          helm pull open-telemetry/opentelemetry-operator --version 0.132.0 --untar --untardir /tmp/otel-operator-chart
           helm lint /tmp/alloy-chart/alloy --strict -f k8s/alloy/values.yaml
           helm template alloy grafana/alloy --version 1.17.0 --namespace observability -f k8s/alloy/values.yaml > /tmp/alloy.yaml
           kubeconform -strict -summary /tmp/alloy.yaml
@@ -54,6 +56,16 @@ jobs:
             --namespace observability --set reloader.watchGlobally=false \
             --set reloader.reloadStrategy=annotations > /tmp/reloader.yaml
           kubeconform -strict -summary /tmp/reloader.yaml
+          helm lint /tmp/otel-operator-chart/opentelemetry-operator --strict \
+            --set admissionWebhooks.certManager.enabled=false \
+            --set admissionWebhooks.autoGenerateCert.enabled=true \
+            --set admissionWebhooks.autoGenerateCert.recreate=false
+          helm template opentelemetry-operator open-telemetry/opentelemetry-operator --version 0.132.0 \
+            --namespace observability \
+            --set admissionWebhooks.certManager.enabled=false \
+            --set admissionWebhooks.autoGenerateCert.enabled=true \
+            --set admissionWebhooks.autoGenerateCert.recreate=false > /tmp/otel-operator.yaml
+          kubeconform -strict -summary -ignore-missing-schemas /tmp/otel-operator.yaml
       - name: Validate Argo CD and Kustomize manifests
         run: |
           kubeconform -strict -summary -ignore-missing-schemas k8s/argocd
@@ -75,34 +87,6 @@ jobs:
                           if not spec.get('encryptedData') or 'data' in spec:
                               raise SystemExit(f'SealedSecret must contain encryptedData only: {path}')
           PY
-      - name: Validate Docker Compose
-        run: docker compose --env-file .env.example -f vm/compose.yaml config --quiet
-      - name: Validate Caddy configuration
-        run: |
-          HASH=$(docker run --rm caddy:2.10.2 caddy hash-password --plaintext ci-only-password)
-          docker run --rm -e OBS_DOMAIN=example.com -e ACME_EMAIL=ops@example.com \
-            -e GRAFANA_SUBDOMAIN=grafana -e LOKI_SUBDOMAIN=loki \
-            -e LOKI_USERNAME=alloy -e "LOKI_PASSWORD_HASH=$HASH" \
-            -v "$PWD/vm/config/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10.2 \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      - name: Validate Prometheus configuration
-        run: |
-          docker run --rm -v "$PWD/vm/config/prometheus:/etc/prometheus:ro" \
-            prom/prometheus:v3.17.0 promtool check config /etc/prometheus/prometheus.yml
-      - name: Validate Loki configuration
-        run: |
-          docker run --rm -e LOKI_RETENTION_PERIOD=168h \
-            -v "$PWD/vm/config/loki:/etc/loki:ro" grafana/loki:3.7.11 \
-            -config.file=/etc/loki/loki.yaml -config.expand-env=true -verify-config=true
-      - name: Validate Tempo configuration
-        run: |
-          mkdir -p /tmp/tempo-tls
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/tempo-tls/tls.key \
-            -out /tmp/tempo-tls/tls.crt -days 1 -subj '/CN=localhost'
-          docker run --rm -e TEMPO_RETENTION_PERIOD=168h \
-            -v "$PWD/vm/config/tempo:/etc/tempo:ro" -v /tmp/tempo-tls:/etc/tempo/tls:ro \
-            grafana/tempo:3.1.2 -config.file=/etc/tempo/tempo.yaml \
-            -config.expand-env=true -config.verify
       - name: Validate Alloy River configuration
         run: |
           docker run --rm -v "$PWD/k8s/_share/config.alloy:/tmp/config.alloy:ro" \

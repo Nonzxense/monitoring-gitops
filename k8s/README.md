@@ -5,7 +5,7 @@ The `alloy` Argo CD Application manages the Alloy DaemonSet, Bitnami Sealed Secr
 ## Prerequisites and one-time bootstrap
 
 1. Confirm the repository URL in [`argocd-bootstrap.yaml`](argocd-bootstrap.yaml) and [`argocd/application.yaml`](argocd/application.yaml) matches this Git repository. Multi-source Applications require Argo CD 2.6+.
-2. Edit [`_share/alloy-endpoints.yaml`](_share/alloy-endpoints.yaml) and set `LOKI_HOST` to the Loki DNS hostname only (for example, `loki.example.com`). Argo CD applies this ConfigMap; do not create it manually.
+2. Edit [`_share/alloy-endpoints.yaml`](_share/alloy-endpoints.yaml) and set `LOKI_HOST` (e.g. `loki.example.com`), `PROMETHEUS_HOST` (e.g. `prometheus.example.com`), and `TEMPO_ENDPOINT` (e.g. `tempo.example.com:4317`). Argo CD applies this ConfigMap; do not create it manually.
 3. Ensure [`_secrets/alloy-loki-auth.yaml`](_secrets/alloy-loki-auth.yaml) is sealed with the private key this cluster's controller uses. The manifest should contain only encrypted values. If it reports `Synced=False`, re-seal the credentials with this controller's certificate.
 4. From the repository root, run `kubectl apply -f k8s/argocd-bootstrap.yaml` once. This creates the bootstrap Application; it then creates and manages the `alloy` Application from [`argocd/application.yaml`](argocd/application.yaml). The `alloy` Application deploys the controller, ConfigMaps, SealedSecret, and Alloy workload. No manual Secret or ConfigMap creation is needed. After bootstrap, pushes to `main` are reconciled automatically.
 
@@ -28,7 +28,7 @@ kubectl create secret generic alloy-loki-auth --namespace observability \
   > k8s/_secrets/alloy-loki-auth.yaml
 ```
 
-The env file uses keys `username` and `password`; Alloy maps them to `LOKI_USERNAME` and `LOKI_PASSWORD`. Review the output to confirm it is a `SealedSecret` with `encryptedData`, then commit and push it. Never commit or print the plaintext env file or a native Secret manifest. Keep a protected, encrypted backup of the controller's sealing key outside Git:
+The env file uses keys `username` and `password`; Alloy maps them to `LOKI_USERNAME` and `LOKI_PASSWORD`. To configure Prometheus remote-write Basic Auth, seal an `alloy-prometheus-auth` Secret in `observability` with the same `username` and `password` keys (Alloy maps them to `PROMETHEUS_USERNAME` and `PROMETHEUS_PASSWORD` with `optional: true`) and add it to [`_secrets/kustomization.yaml`](_secrets/kustomization.yaml). Review the output to confirm it is a `SealedSecret` with `encryptedData`, then commit and push it. Never commit or print the plaintext env file or a native Secret manifest. Keep a protected, encrypted backup of the controller's sealing key outside Git:
 
 ```sh
 kubectl get secret -n kube-system \
@@ -42,9 +42,15 @@ If this cluster already has a manually created `alloy-loki-auth` Secret, the con
 
 Alloy uses the official `grafana/alloy` chart version `1.17.0`; the Reloader chart is pinned to `2.2.21` and scoped to `observability`. Reloader rolls Alloy when its ConfigMap or generated Secret changes. Its annotation-based reload strategy is configured so Argo CD ignores only the rollout annotation it manages.
 
+The `opentelemetry-operator` chart is pinned to `0.132.0` with self-signed webhook certificates (`admissionWebhooks.certManager.enabled=false`, `autoGenerateCert.enabled=true`). The [`_share/instrumentation-java.yaml`](_share/instrumentation-java.yaml) `Instrumentation` resource configures Java auto-instrumentation to export OTLP gRPC traces to `http://alloy.observability.svc.cluster.local:4317`. To inject the Java agent into selected pods, add this annotation to the workload's pod template (`spec.template.metadata.annotations`):
+
+```yaml
+instrumentation.opentelemetry.io/inject-java: "observability/java-instrumentation"
+```
+
 ## Collection behavior and permissions
 
-Each Alloy pod uses the downward API node name to select only pods assigned to its own node. `loki.source.kubernetes` streams container logs through the Kubernetes API and applies namespace, pod, container, and app labels. Node filtering prevents every DaemonSet replica from collecting every pod. This avoids host log mounts and privileged access; it does mean log collection depends on Kubernetes API availability and adds API-server log streaming load.
+Each Alloy pod uses the downward API node name to select only pods assigned to its own node. `loki.source.kubernetes` streams container logs through the Kubernetes API and applies namespace, pod, container, and app labels. `prometheus.scrape` scrapes same-node pods annotated with `prometheus.io/scrape: "true"` and forwards metrics via `prometheus.remote_write` to `PROMETHEUS_HOST`. `otelcol.receiver.otlp` accepts OTLP gRPC (`4317`) and HTTP (`4318`) traces on the Alloy Service, batches them, and exports them over TLS to `TEMPO_ENDPOINT`. Node filtering prevents every DaemonSet replica from collecting every pod. This avoids host log mounts and privileged access; it does mean log collection depends on Kubernetes API availability and adds API-server log streaming load.
 
 The Alloy chart creates a ServiceAccount and a ClusterRole for pod discovery/log reads and node metadata reads. It does not grant secret or write access. The DaemonSet tolerates taints so control-plane and other tainted eligible nodes also receive a collector. Narrow `controller.tolerations` or add `nodeSelector` in values if some nodes must be excluded.
 

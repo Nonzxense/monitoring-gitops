@@ -7,3 +7,5 @@ metadata:
     argocd.argoproj.io/sync-wave: "0"
 data:
   LOKI_HOST: loki.example.com
+  PROMETHEUS_HOST: prometheus.example.com
+  TEMPO_ENDPOINT: tempo.example.com:4317

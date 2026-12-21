@@ -14,3 +14,4 @@ generatorOptions:
 
 resources:
   - alloy-endpoints.yaml
+  - instrumentation-java.yaml

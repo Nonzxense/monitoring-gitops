@@ -8,7 +8,7 @@ controller:
   podAnnotations: {}
   extraAnnotations:
     argocd.argoproj.io/sync-wave: "2"
-    secret.reloader.stakater.com/reload: "alloy-loki-auth"
+    secret.reloader.stakater.com/reload: "alloy-loki-auth,alloy-prometheus-auth"
     configmap.reloader.stakater.com/reload: "alloy-endpoints"
 rbac:
   create: true
@@ -71,7 +71,37 @@ alloy:
         secretKeyRef:
           name: alloy-loki-auth
           key: password
-  extraPorts: []
+    - name: PROMETHEUS_HOST
+      valueFrom:
+        configMapKeyRef:
+          name: alloy-endpoints
+          key: PROMETHEUS_HOST
+    - name: PROMETHEUS_USERNAME
+      valueFrom:
+        secretKeyRef:
+          name: alloy-prometheus-auth
+          key: username
+          optional: true
+    - name: PROMETHEUS_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: alloy-prometheus-auth
+          key: password
+          optional: true
+    - name: TEMPO_ENDPOINT
+      valueFrom:
+        configMapKeyRef:
+          name: alloy-endpoints
+          key: TEMPO_ENDPOINT
+  extraPorts:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+      protocol: TCP
   configMap:
     create: false
     name: alloy-config

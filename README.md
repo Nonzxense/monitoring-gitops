@@ -1,11 +1,11 @@
 # Observability GitOps
 
-Configuration for a small centralized observability stack: Grafana Alloy runs once on each eligible Kubernetes node and forwards pod logs to Loki on a VM. Grafana queries Loki, Tempo, and Prometheus on the same VM. Applications send traces directly to Tempo over OTLP.
+Configuration for a small centralized observability stack: Grafana Alloy runs once on each eligible Kubernetes node and forwards pod logs to Loki, scraped pod metrics to Prometheus, and OTLP traces to Tempo on a VM. Grafana queries Loki, Tempo, and Prometheus on the same VM.
 
 ```text
 Kubernetes pods --Kubernetes API--> Alloy DaemonSet --HTTPS + Basic Auth--> Caddy --> Loki
-Applications ------------------------ OTLP over TLS ---------------------> Tempo
-Prometheus --> configured cluster / infrastructure targets and local service metrics
+Kubernetes pods (prometheus.io/scrape) --> Alloy DaemonSet --HTTPS + Basic Auth--> Caddy --> Prometheus
+Applications --OTLP (4317/4318)--> Alloy Service --OTLP over TLS--> Tempo
 Grafana --> Loki, Tempo, Prometheus (private Docker network)
 ```
 
@@ -14,9 +14,8 @@ Loki and Tempo use single-process deployments with local persistent volumes. Thi
 ## Repository layout
 
 - [`k8s/`](k8s/README.md): one-time Argo CD bootstrap Application, Alloy workload Application, controller charts, ConfigMaps in `_share/`, and encrypted SealedSecrets in `_secrets/`.
-- [`vm/`](vm/README.md): Docker Compose backend, service configuration, datasource provisioning, and backup/upgrade instructions.
 - [`.github/workflows/validate.yml`](.github/workflows/validate.yml): configuration validation only; it never deploys infrastructure.
-- [`.env.example`](.env.example): required VM deployment variable names and safe placeholders.
+- VM backend (Caddy, Grafana, Loki, Tempo, Prometheus): managed in the separate `monitoring-playbooks` repository.
 
 ## Prerequisites
 
@@ -28,10 +27,9 @@ Loki and Tempo use single-process deployments with local persistent volumes. Thi
 
 ## Deployment sequence
 
-1. Configure the VM environment, DNS, firewall, Tempo certificate, and external scrape targets as described in [`vm/README.md`](vm/README.md).
-2. Start the VM stack with `docker compose --env-file .env up -d` from `vm/`.
-3. Set the Loki hostname in [`k8s/_share/alloy-endpoints.yaml`](k8s/_share/alloy-endpoints.yaml), ensure the encrypted Alloy credential manifest is sealed for this cluster, then run `kubectl apply -f k8s/argocd-bootstrap.yaml` once. Argo CD creates the ConfigMap and native Secret from Git-managed manifests and handles later pushes automatically.
-4. Configure applications to export OTLP traces to the VM’s Tempo DNS name on TCP 4317 (gRPC) or 4318 (HTTP), with TLS verification enabled.
+1. Configure and start the VM stack from the `monitoring-playbooks` repository.
+2. Set the Loki, Prometheus, and Tempo endpoints in [`k8s/_share/alloy-endpoints.yaml`](k8s/_share/alloy-endpoints.yaml), ensure the encrypted Alloy credential manifests are sealed for this cluster, then run `kubectl apply -f k8s/argocd-bootstrap.yaml` once. Argo CD creates the ConfigMap and native Secrets from Git-managed manifests and handles later pushes automatically.
+3. To auto-instrument selected Java pods without modifying their images, add `instrumentation.opentelemetry.io/inject-java: "observability/java-instrumentation"` to the pod template's `metadata.annotations` (the OpenTelemetry Operator injects the Java agent and exports traces to `http://alloy.observability.svc.cluster.local:4317`). Other applications can export OTLP traces to Alloy (`alloy.observability.svc.cluster.local:4317` for gRPC or `:4318` for HTTP), or directly to the VM’s Tempo DNS name on TCP 4317/4318 with TLS verification enabled. Annotate pods with `prometheus.io/scrape: "true"` (and optional `prometheus.io/port`, `prometheus.io/path`, `prometheus.io/scheme`) to have Alloy scrape and remote-write their metrics.
 
 ## Network and firewall requirements
 
@@ -48,4 +46,4 @@ Keep Prometheus (9090), Loki (3100), Tempo query API (3200), and Alloy’s UI pr
 
 ## Important limitations
 
-The repository provides a secure starting configuration, not a substitute for workload sizing, security review, disk monitoring, or tested disaster recovery. Filesystem storage on one VM is not highly available. Prometheus only scrapes endpoints explicitly added to its file service discovery directory; no Kubernetes exporter or metrics agent is installed here. Set retention and resource limits to fit measured volume and the VM’s capacity.
+The repository provides a secure starting configuration, not a substitute for workload sizing, security review, disk monitoring, or tested disaster recovery. Filesystem storage on one VM is not highly available. Alloy scrapes only pods annotated with `prometheus.io/scrape: "true"`; no `kube-state-metrics` or `node-exporter` is installed here. Set retention and resource limits to fit measured volume and the VM’s capacity.
