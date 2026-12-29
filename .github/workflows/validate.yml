@@ -33,23 +33,15 @@ jobs:
       - name: Lint and render Alloy chart
         run: |
           helm repo add grafana https://grafana.github.io/helm-charts
-          helm repo add sealed-secrets https://bitnami.github.io/sealed-secrets
           helm repo add stakater https://stakater.github.io/stakater-charts
           helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
           helm repo update
           helm pull grafana/alloy --version 1.17.0 --untar --untardir /tmp/alloy-chart
-          helm pull sealed-secrets/sealed-secrets --version 2.22.0 --untar --untardir /tmp/sealed-secrets-chart
           helm pull stakater/reloader --version 2.2.21 --untar --untardir /tmp/reloader-chart
           helm pull open-telemetry/opentelemetry-operator --version 0.132.0 --untar --untardir /tmp/otel-operator-chart
           helm lint /tmp/alloy-chart/alloy --strict -f k8s/alloy/values.yaml
-          helm template alloy grafana/alloy --version 1.17.0 --namespace observability -f k8s/alloy/values.yaml > /tmp/alloy.yaml
+          helm template alloy-gitops grafana/alloy --version 1.17.0 --namespace observability -f k8s/alloy/values.yaml > /tmp/alloy.yaml
           kubeconform -strict -summary /tmp/alloy.yaml
-          helm lint /tmp/sealed-secrets-chart/sealed-secrets --strict \
-            --set fullnameOverride=sealed-secrets-controller --set updateStatus=true
-          helm template sealed-secrets sealed-secrets/sealed-secrets --version 2.22.0 \
-            --namespace kube-system --set fullnameOverride=sealed-secrets-controller \
-            --set updateStatus=true --include-crds > /tmp/sealed-secrets.yaml
-          kubeconform -strict -summary -ignore-missing-schemas /tmp/sealed-secrets.yaml
           helm lint /tmp/reloader-chart/reloader --strict \
             --set reloader.watchGlobally=false --set reloader.reloadStrategy=annotations
           helm template reloader stakater/reloader --version 2.2.21 \

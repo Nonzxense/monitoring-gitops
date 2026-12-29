@@ -12,24 +12,12 @@ spec:
       chart: alloy
       targetRevision: 1.17.0
       helm:
+        # Distinct from the legacy Helm release "alloy" in the monitoring
+        # namespace, whose cluster-scoped ClusterRole/ClusterRoleBinding are
+        # also named "alloy". Keeps both collectors from fighting over RBAC.
+        releaseName: alloy-gitops
         valueFiles:
           - $values/k8s/alloy/values.yaml
-    - repoURL: https://bitnami.github.io/sealed-secrets
-      chart: sealed-secrets
-      targetRevision: 2.22.0
-      helm:
-        releaseName: sealed-secrets
-        namespace: kube-system
-        values: |
-          fullnameOverride: sealed-secrets-controller
-          updateStatus: true
-          resources:
-            requests:
-              cpu: 100m
-              memory: 128Mi
-            limits:
-              cpu: 500m
-              memory: 512Mi
     - repoURL: https://stakater.github.io/stakater-charts
       chart: reloader
       targetRevision: 2.2.21
